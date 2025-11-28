@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>RPG Map Simulator</title>
+  <style>
+    :root{--toolbar-w:260px;--bg:#0f1724;--accent:#06b6d4}
+    *{box-sizing:border-box;font-family:Inter, system-ui, Arial}
+    html,body{height:100%;margin:0;background:linear-gradient(180deg,#071123, #081426);color:#e6eef6}
+    header{display:flex;align-items:center;gap:12px;padding:12px 16px;background:rgba(0,0,0,0.15);backdrop-filter:blur(6px)}
+    header h1{font-size:18px;margin:0}
+
+    .app{display:flex;height:calc(100vh - 64px)}
+    .toolbar{width:var(--toolbar-w);padding:12px;border-right:1px solid rgba(255,255,255,0.03);background:linear-gradient(180deg, rgba(255,255,255,0.02), transparent)}
+
+    .toolbar .section{margin-bottom:14px;padding:8px;background:rgba(255,255,255,0.02);border-radius:8px}
+    label{display:block;font-size:13px;color:rgba(255,255,255,0.8);margin-bottom:6px}
+    input[type=file]{width:100%}
+    .btn{display:inline-flex;align-items:center;gap:8px;padding:8px 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);background:rgba(255,255,255,0.02);cursor:pointer}
+    .btn:active{transform:translateY(1px)}
+    .row{display:flex;gap:8px}
+    .control{margin-bottom:8px}
+    .small{font-size:12px;padding:6px}
+    .muted{color:rgba(255,255,255,0.6);font-size:12px}
+
+    .main{flex:1;display:flex;flex-direction:column}
+    .map-toolbar{display:flex;gap:8px;padding:10px;border-bottom:1px solid rgba(255,255,255,0.03);align-items:center}
+    .map-area{flex:1;display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden}
+
+    /* map wrapper that we pan/zoom */
+    .map-wrapper{position:relative;transform-origin:0 0;cursor:grab}
+    .map-wrapper.grabbing{cursor:grabbing}
+    #map{width:1200px;height:800px;background-color:#111;border-radius:6px;position:relative;overflow:visible;display:block}
+
+    /* token style */
+    .token{position:absolute;touch-action:none;user-select:none;border:2px solid rgba(0,0,0,0.35);border-radius:6px;box-shadow:0 6px 18px rgba(2,6,23,0.6);width:64px;height:64px;object-fit:contain;cursor:pointer}
+    .token.selected{outline:2px solid var(--accent);box-shadow:0 10px 30px rgba(6,182,212,0.12)}
+
+    .token-controls{position:absolute;right:12px;top:12px;display:flex;flex-direction:column;gap:6px}
+
+    /* simple responsive */
+    @media(max-width:900px){.toolbar{display:none}.map-toolbar{padding:8px}}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>RPG Map Simulator</h1>
+    <div class="muted">Mapa interativo para chamadas de RPG — carregue imagem, adicione tokens, movimente e dê zoom</div>
+  </header>
+  <div class="app">
+    <aside class="toolbar">
+      <div class="section">
+        <label>1) Carregar imagem de fundo (mapa/scene)</label>
+        <input id="bgUploader" type="file" accept="image/*">
+        <div class="muted" style="margin-top:8px">Ou clicar em 'Trocar fundo' depois de iniciar</div>
+      </div>
+
+      <div class="section">
+        <label>2) Adicionar personagens / monstros</label>
+        <div style="display:flex;gap:6px;margin-bottom:8px">
+          <input id="tokenUploader" type="file" accept="image/*" style="flex:1">
+          <button id="addTokenFromUpload" class="btn small">Adicionar</button>
+        </div>
+        <div class="muted">Depois de adicionados, clique no token para selecionar, arraste para mover. Shift+arraste para redimensionar.</div>
+      </div>
+
+      <div class="section">
+        <label>3) Ferramentas</label>
+        <div class="row" style="margin-bottom:8px">
+          <button id="panBtn" class="btn small">Pan (arrastar mapa)</button>
+          <button id="resetView" class="btn small">Reset</button>
+        </div>
+        <div style="margin-bottom:8px">
+          <label>Zoom</label>
+          <input id="zoomRange" type="range" min="0.25" max="2" step="0.01" value="1" style="width:100%">
+        </div>
+        <div style="display:flex;gap:6px;align-items:center">
+          <button id="toggleGrid" class="btn small">Alternar Grade</button>
+          <button id="exportState" class="btn small">Exportar</button>
+        </div>
+      </div>
+
+      <div class="section">
+        <label>Selecionado</label>
+        <div id="selectedInfo" class="muted">Nenhum token selecionado</div>
+        <div style="margin-top:8px;display:flex;gap:6px">
+          <button id="deleteToken" class="btn small">Excluir</button>
+          <button id="bringFront" class="btn small">Trazer p/ frente</button>
+          <button id="sendBack" class="btn small">Enviar p/ trás</button>
+        </div>
+      </div>
+
+      <div class="section">
+        <label>Ajuda rápida</label>
+        <ul class="muted" style="padding-left:16px;margin:8px 0">
+          <li>Clique no mapa e arraste para mover o token</li>
+          <li>Segure Shift + arraste no token para redimensionar</li>
+          <li>Use o botão Pan para arrastar o mapa inteiro</li>
+          <li>Use a roda do mouse para zoom (quando o ponteiro estiver no mapa)</li>
+        </ul>
+      </div>
+
+    </aside>
+
+    <main class="main">
+      <div class="map-toolbar">
+        <div class="token-controls">
+          <button id="startSim" class="btn small">Iniciar Simulação</button>
+          <button id="changeBgBtn" class="btn small">Trocar fundo</button>
+        </div>
+        <div style="flex:1"></div>
+        <div class="muted">Modo: <span id="modeLabel">idle</span></div>
+      </div>
+
+      <div class="map-area">
+        <div id="mapViewport" style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative">
+          <div id="mapWrapper" class="map-wrapper">
+            <div id="map" aria-label="map-canvas"></div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <input id="hiddenBgInput" type="file" accept="image/*" style="display:none">
+
+  <script>
+    // ---- Simple RPG map simulator (single-file) ----
+    const startSim = document.getElementById('startSim');
+    const bgUploader = document.getElementById('bgUploader');
+    const map = document.getElementById('map');
+    const mapWrapper = document.getElementById('mapWrapper');
+    const tokenUploader = document.getElementById('tokenUploader');
+    const addTokenFromUpload = document.getElementById('addTokenFromUpload');
+    const panBtn = document.getElementById('panBtn');
+    const zoomRange = document.getElementById('zoomRange');
+    const modeLabel = document.getElementById('modeLabel');
+    const changeBgBtn = document.getElementById('changeBgBtn');
+    const hiddenBgInput = document.getElementById('hiddenBgInput');
+    const selectedInfo = document.getElementById('selectedInfo');
+    const deleteTokenBtn = document.getElementById('deleteToken');
+    const bringFrontBtn = document.getElementById('bringFront');
+    const sendBackBtn = document.getElementById('sendBack');
+    const toggleGrid = document.getElementById('toggleGrid');
+    const resetView = document.getElementById('resetView');
+    const exportState = document.getElementById('exportState');
+
+    let isSimStarted = false;
+    let panMode = false;
+    let scale = 1;
+    let pan = {x:0,y:0};
+    let isPanning = false;
+    let startPan = {x:0,y:0};
+
+    let selectedToken = null;
+    let zIndexCounter = 1;
+
+    function setMode(m){ modeLabel.textContent = m }
+
+    // start sim (just shows map controls; already visible, but we use it to ensure user loaded bg)
+    startSim.addEventListener('click', ()=>{
+      isSimStarted = true;
+      setMode('simulação ativa');
+      alert('Simulação iniciada — carregue um fundo ou troque-o para começar.');
+    });
+
+    // Load background image from uploader
+    function setBackgroundFromFile(file){
+      const fr = new FileReader();
+      fr.onload = e => {
+        map.style.backgroundImage = `url(${e.target.result})`;
+        map.style.backgroundSize = 'contain';
+        map.style.backgroundRepeat = 'no-repeat';
+        map.style.backgroundPosition = 'center';
+        // try to set map size to image natural size for better token placement
+        const img = new Image(); img.onload = ()=>{
+          map.style.width = img.width + 'px';
+          map.style.height = img.height + 'px';
+        }; img.src = e.target.result;
+      };
+      fr.readAsDataURL(file);
+    }
+
+    bgUploader.addEventListener('change', ()=>{
+      const f = bgUploader.files[0]; if(!f) return;
+      setBackgroundFromFile(f);
+    });
+
+    changeBgBtn.addEventListener('click', ()=> hiddenBgInput.click());
+    hiddenBgInput.addEventListener('change', ()=>{
+      const f = hiddenBgInput.files[0]; if(!f) return; setBackgroundFromFile(f);
+    });
+
+    // Add token from uploaded image
+    addTokenFromUpload.addEventListener('click', ()=>{
+      const f = tokenUploader.files[0]; if(!f){ alert('Escolha uma imagem para adicionar como token'); return }
+      const fr = new FileReader(); fr.onload = e => {
+        createToken(e.target.result);
+      }; fr.readAsDataURL(f);
+    });
+
+    // Helper: create token image element and put on map
+    function createToken(src){
+      const t = document.createElement('img');
+      t.src = src; t.className = 'token';
+      // default placement: center of map
+      const rect = map.getBoundingClientRect();
+      const x = (rect.width/2 - 32) / scale - (pan.x/scale);
+      const y = (rect.height/2 - 32) / scale - (pan.y/scale);
+      t.style.left = x + 'px';
+      t.style.top = y + 'px';
+      t.style.width = '64px'; t.style.height = '64px';
+      t.draggable = false;
+      t.dataset.id = Date.now() + Math.floor(Math.random()*1000);
+      t.style.zIndex = ++zIndexCounter;
+
+      // events
+      t.addEventListener('pointerdown', tokenPointerDown);
+      t.addEventListener('dblclick', ()=>{
+        // simple rename prompt
+        const name = prompt('Nome do personagem/monstro (vazio para remover)');
+        if(name!==null) t.alt = name;
+        updateSelectedInfo();
+      });
+
+      map.appendChild(t);
+      selectToken(t);
+    }
+
+    function selectToken(t){
+      if(selectedToken) selectedToken.classList.remove('selected');
+      selectedToken = t; if(t) t.classList.add('selected');
+      updateSelectedInfo();
+    }
+
+    function updateSelectedInfo(){
+      if(!selectedToken){ selectedInfo.textContent = 'Nenhum token selecionado'; return }
+      const x = Number(parseFloat(selectedToken.style.left).toFixed(1));
+      const y = Number(parseFloat(selectedToken.style.top).toFixed(1));
+      selectedInfo.innerHTML = `id: ${selectedToken.dataset.id} <br>pos: ${x}, ${y} <br>size: ${selectedToken.style.width}` + (selectedToken.alt?`<br>nome: ${selectedToken.alt}`:'');
+    }
+
+    // delete / layer controls
+    deleteTokenBtn.addEventListener('click', ()=>{
+      if(!selectedToken) return alert('Nenhum token selecionado');
+      selectedToken.remove(); selectedToken = null; updateSelectedInfo();
+    });
+    bringFrontBtn.addEventListener('click', ()=>{ if(selectedToken) selectedToken.style.zIndex = ++zIndexCounter });
+    sendBackBtn.addEventListener('click', ()=>{ if(selectedToken) selectedToken.style.zIndex = 1 });
+
+    // Token dragging & resizing
+    let currentDrag = null;
+    function tokenPointerDown(e){
+      e.stopPropagation(); e.preventDefault();
+      const t = e.currentTarget;
+      selectToken(t);
+      const isShift = e.shiftKey;
+      const rect = map.getBoundingClientRect();
+      const start = {x: e.clientX, y: e.clientY};
+      const orig = {left: parseFloat(t.style.left||0), top: parseFloat(t.style.top||0), w: parseFloat(t.style.width||64), h: parseFloat(t.style.height||64)};
+
+      function move(ev){
+        ev.preventDefault();
+        const dx = (ev.clientX - start.x) / scale; // convert to map-space
+        const dy = (ev.clientY - start.y) / scale;
+        if(ev.shiftKey){ // resize
+          const newW = Math.max(16, orig.w + dx);
+          const newH = Math.max(16, orig.h + dy);
+          t.style.width = newW+'px'; t.style.height = newH+'px';
+        } else { // move
+          t.style.left = (orig.left + dx) + 'px';
+          t.style.top = (orig.top + dy) + 'px';
+        }
+        updateSelectedInfo();
+      }
+      function up(ev){
+        window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
+      }
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+    }
+
+    // Map panning via panMode or middle mouse
+    panBtn.addEventListener('click', ()=>{ panMode = !panMode; panBtn.style.background = panMode? 'rgba(255,255,255,0.04)':''; setMode(panMode? 'pan ativo':'simulação ativa') });
+
+    mapWrapper.addEventListener('pointerdown', (e)=>{
+      // allow panning when panMode true and not clicking token
+      if(panMode){ isPanning = true; startPan = {x: e.clientX - pan.x, y: e.clientY - pan.y}; mapWrapper.classList.add('grabbing'); }
+    });
+    window.addEventListener('pointermove', (e)=>{
+      if(!isPanning) return;
+      pan.x = e.clientX - startPan.x; pan.y = e.clientY - startPan.y; applyTransform();
+    });
+    window.addEventListener('pointerup', ()=>{ if(isPanning){ isPanning=false; mapWrapper.classList.remove('grabbing'); }});
+
+    // Wheel zoom
+    mapWrapper.addEventListener('wheel', (e)=>{
+      if(!e.ctrlKey && !e.metaKey){ // allow plain wheel to zoom too while pointer over map
+        e.preventDefault();
+        const delta = -e.deltaY * 0.001;
+        const newScale = Math.min(2, Math.max(0.25, scale + delta));
+        // zoom to pointer
+        const rect = mapWrapper.getBoundingClientRect();
+        const offsetX = e.clientX - rect.left;
+        const offsetY = e.clientY - rect.top;
+        zoomAt(newScale, offsetX, offsetY);
+      }
+    }, {passive:false});
+
+    // Zoom range control
+    zoomRange.addEventListener('input', ()=>{ const v = Number(zoomRange.value); zoomAt(v, mapWrapper.clientWidth/2, mapWrapper.clientHeight/2); });
+
+    function zoomAt(newScale, cx, cy){
+      // maintain the point under cursor
+      const oldScale = scale;
+      const sx = (cx - pan.x) / oldScale;
+      const sy = (cy - pan.y) / oldScale;
+      scale = newScale;
+      pan.x = cx - sx * scale;
+      pan.y = cy - sy * scale;
+      applyTransform();
+      zoomRange.value = scale;
+    }
+
+    function applyTransform(){
+      mapWrapper.style.transform = `translate(${pan.x}px, ${pan.y}px) scale(${scale})`;
+    }
+
+    // Reset view
+    resetView.addEventListener('click', ()=>{ scale = 1; pan = {x:0,y:0}; applyTransform(); zoomRange.value=1; setMode('simulação ativa'); });
+
+    // Toggle grid overlay
+    let gridOn = false;
+    toggleGrid.addEventListener('click', ()=>{
+      gridOn = !gridOn;
+      if(gridOn){ map.style.backgroundImage = (map.style.backgroundImage? map.style.backgroundImage + ', linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px)':'linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px)'); map.style.backgroundSize = (map.style.backgroundImage.includes('linear-gradient')? 'contain, 40px 40px, 40px 40px' : ''); }
+      else { // remove added patterns by reapplying only the original image if exists
+        // crude: if map had an image, re-set it to itself
+        const bg = map.style.backgroundImage;
+        if(bg && bg.includes('url(')){
+          const url = bg.split('url(').pop().split(')')[0]; map.style.backgroundImage = `url(${url.replace(/"/g,'')})`; map.style.backgroundSize='contain';
+        } else { map.style.backgroundImage = ''; }
+    }});
+
+    // click on empty map deselect tokens
+    map.addEventListener('pointerdown', (e)=>{ if(e.target === map) selectToken(null); });
+
+    // export simple JSON state
+    exportState.addEventListener('click', ()=>{
+      const tokens = Array.from(map.querySelectorAll('.token')).map(t=>({id:t.dataset.id,x:parseFloat(t.style.left||0),y:parseFloat(t.style.top||0),w:parseFloat(t.style.width||64),src:t.src,name:t.alt||''}));
+      const state = {background: map.style.backgroundImage || null, mapW: map.style.width, mapH: map.style.height, tokens, pan, scale};
+      const txt = JSON.stringify(state, null, 2);
+      const blob = new Blob([txt], {type:'application/json'});
+      const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href=url; a.download = 'rpg-state.json'; a.click(); URL.revokeObjectURL(url);
+    });
+
+    // simple export/import could be added later
+
+    // allow keyboard arrow movement for selected token
+    window.addEventListener('keydown', (e)=>{
+      if(!selectedToken) return;
+      const step = e.shiftKey?10:2;
+      if(e.key === 'ArrowLeft'){ selectedToken.style.left = (parseFloat(selectedToken.style.left)-step) + 'px'; updateSelectedInfo(); }
+      if(e.key === 'ArrowRight'){ selectedToken.style.left = (parseFloat(selectedToken.style.left)+step) + 'px'; updateSelectedInfo(); }
+      if(e.key === 'ArrowUp'){ selectedToken.style.top = (parseFloat(selectedToken.style.top)-step) + 'px'; updateSelectedInfo(); }
+      if(e.key === 'ArrowDown'){ selectedToken.style.top = (parseFloat(selectedToken.style.top)+step) + 'px'; updateSelectedInfo(); }
+    });
+
+    // clicking tokens via keyboard: Tab to cycle
+    window.addEventListener('keydown', (e)=>{
+      if(e.key === 'Tab'){
+        e.preventDefault(); const tokens = Array.from(map.querySelectorAll('.token'));
+        if(tokens.length===0) return;
+        if(!selectedToken) return selectToken(tokens[0]);
+        const idx = tokens.indexOf(selectedToken);
+        selectToken(tokens[(idx+1)%tokens.length]);
+      }
+    });
+
+    // Allow dropping images directly onto map to create tokens or background
+    map.addEventListener('dragover', (e)=>{ e.preventDefault(); });
+    map.addEventListener('drop', (e)=>{
+      e.preventDefault();
+      const f = e.dataTransfer.files && e.dataTransfer.files[0];
+      if(!f) return;
+      // if Ctrl held -> set background, else create token
+      if(e.ctrlKey){ setBackgroundFromFile(f); }
+      else { const fr = new FileReader(); fr.onload = ev => createToken(ev.target.result); fr.readAsDataURL(f); }
+    });
+
+    // init: center map area with initial size
+    (function init(){
+      // set default map size
+      map.style.width = '1200px'; map.style.height = '800px'; applyTransform();
+    })();
+
+  </script>
+</body>
+</html>
